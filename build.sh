@@ -19,13 +19,23 @@ git checkout -q "$revision"
 git submodule update --init --depth 1 externals/skia externals/depot_tools
 echo "SkiaSharp $(git rev-parse HEAD), Skia $(git -C externals/skia rev-parse HEAD)"
 
-# The patches, in order, each once (a second run finds them applied)
-for patch in "$here"/patches/skia/*.patch; do
-  if git -C externals/skia apply --reverse --check "$patch" 2>/dev/null; then
-    echo "Applied already: $(basename "$patch")"
+# The patches, in order, each once: a second run finds those applied already, as a series (checked one by one, a patch
+# whose context a later one changed reads as not applied: 0001's in sk_document.cpp once 0004 is in). git apply takes a
+# series in one input in order, and with --reverse undoes it whole, last patch first.
+patches=("$here"/patches/skia/*.patch)
+applied=0
+for ((k = ${#patches[@]}; k > 0; k--)); do
+  if cat "${patches[@]:0:k}" | git -C externals/skia apply --reverse --check 2>/dev/null; then
+    applied=$k
+    break
+  fi
+done
+for ((i = 0; i < ${#patches[@]}; i++)); do
+  if ((i < applied)); then
+    echo "Applied already: $(basename "${patches[i]}")"
   else
-    echo "Applying $(basename "$patch")"
-    git -C externals/skia apply "$patch"
+    echo "Applying $(basename "${patches[i]}")"
+    git -C externals/skia apply "${patches[i]}"
   fi
 done
 

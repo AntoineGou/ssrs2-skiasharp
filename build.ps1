@@ -13,6 +13,7 @@ $env:GIT_CONFIG_KEY_0 = 'core.autocrlf'
 $env:GIT_CONFIG_VALUE_0 = 'false'
 
 New-Item -ItemType Directory -Force "$Work/out" | Out-Null
+$workPath = (Resolve-Path $Work).Path
 Set-Location $Work
 if (-not (Test-Path SkiaSharp/.git)) { git clone -q --filter=blob:none --no-checkout https://github.com/mono/SkiaSharp.git SkiaSharp }
 Set-Location SkiaSharp
@@ -20,15 +21,28 @@ git checkout -q $revision
 git submodule update --init --depth 1 externals/skia externals/depot_tools
 Write-Host "SkiaSharp $(git rev-parse HEAD), Skia $(git -C externals/skia rev-parse HEAD)"
 
-foreach ($patch in Get-ChildItem "$here/patches/skia/*.patch" | Sort-Object Name) {
+# The patches, in order, each once: a second run finds those applied already, as a series (checked one by one, a patch
+# whose context a later one changed reads as not applied: 0001's in sk_document.cpp once 0004 is in). git apply takes a
+# series in one file in order, and with --reverse undoes it whole, last patch first. (The series is written as bytes: a
+# pipe would rewrite its line ends.)
+$patches = @(Get-ChildItem "$here/patches/skia/*.patch" | Sort-Object Name)
+$series = Join-Path $workPath 'patches-applied.patch'
+$applied = 0
+for ($k = $patches.Count; $k -gt 0; $k--) {
+  $bytes = [System.Collections.Generic.List[byte]]::new()
+  foreach ($patch in $patches[0..($k - 1)]) { $bytes.AddRange([IO.File]::ReadAllBytes($patch.FullName)) }
+  [IO.File]::WriteAllBytes($series, $bytes.ToArray())
   # (a check that may fail: not an error here)
   $PSNativeCommandUseErrorActionPreference = $false
-  git -C externals/skia apply --reverse --check $patch.FullName 2>$null
-  $applied = $LASTEXITCODE -eq 0
+  git -C externals/skia apply --reverse --check $series 2>$null
+  $ok = $LASTEXITCODE -eq 0
   $PSNativeCommandUseErrorActionPreference = $true
-  if ($applied) { Write-Host "Applied already: $($patch.Name)"; continue }
-  Write-Host "Applying $($patch.Name)"
-  git -C externals/skia apply $patch.FullName
+  if ($ok) { $applied = $k; break }
+}
+for ($i = 0; $i -lt $patches.Count; $i++) {
+  if ($i -lt $applied) { Write-Host "Applied already: $($patches[$i].Name)"; continue }
+  Write-Host "Applying $($patches[$i].Name)"
+  git -C externals/skia apply $patches[$i].FullName
 }
 
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
