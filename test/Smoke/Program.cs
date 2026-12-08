@@ -131,6 +131,20 @@ static bool AtOnce()
 // a node ID is set marked as that element's (a path and a line as the text is), nothing marked after the ID is set back
 // to 0, and no second tree, nor one after the first page. A document drawn with node IDs and no tree is the bytes of one
 // drawn without them.
+// A text where the machine has a font with its letters; else (Alpine's containers have no font at all) a box where the
+// text would be, so that what the structure checks look for, a marked run of the paragraph, is still written.
+static bool TextOrBox(SKCanvas canvas, string text, float x, float y, SKFont font, SKPaint paint)
+{
+    var glyphs = font.GetGlyphs(text);
+    if (glyphs.Length > 0 && glyphs.All(g => g != 0))
+    {
+        canvas.DrawText(text, x, y, font, paint);
+        return true;
+    }
+    canvas.DrawRect(x, y - 10, 7 * text.Length, 10, paint);
+    return false;
+}
+
 static bool Tagged()
 {
     var strings = new List<IntPtr>();
@@ -162,6 +176,7 @@ static bool Tagged()
             using var data = SKData.CreateCopy(BitConverter.GetBytes(id));
             canvas.DrawAnnotation(SKRect.Empty, "PDF_Node_Key", data);
         }
+        bool asText = true;
         byte[] Write(bool tree, bool ids, out bool given, out bool second, out bool late)
         {
             given = second = late = false;
@@ -178,7 +193,7 @@ static bool Tagged()
                 using var paint = new SKPaint { Color = SKColors.Navy, IsAntialias = true };
                 using var font = new SKFont(SKTypeface.Default, 14);
                 if (ids) NodeId(canvas, 2);
-                canvas.DrawText("A paragraph", 20, 30, font, paint);
+                asText = TextOrBox(canvas, "A paragraph", 20, 30, font, paint);
                 if (ids) NodeId(canvas, 3);
                 canvas.DrawRect(200, 20, 60, 40, paint);
                 canvas.DrawLine(20, 100, 120, 100, paint);
@@ -201,6 +216,7 @@ static bool Tagged()
         var runs = System.Text.RegularExpressions.Regex.Matches(tagged, @"/[A-Za-z]+ ?(<<[^>]*>>)? ?BDC").Select(m => m.Value.Length > 60 ? m.Value[..60] + "..." : m.Value);
         Console.WriteLine($"tagged: BDC {string.Join(", ", runs)}");
         Console.WriteLine($"tagged: tree given {given}, a second {second}, after the first page {late}, {marks} marked runs" +
+            (asText ? "" : " (no font here: the paragraph drawn as a box)") +
             $"{(missing.Count > 0 ? ", missing " + string.Join(" ", missing) : "")}; node IDs without a tree {(same ? "change nothing" : "CHANGE THE BYTES")}");
         return given && !second && !late && marks == 3 && missing.Count == 0 && same;
     }
@@ -261,7 +277,7 @@ static bool Deferred()
                 var canvas = document.BeginPage(300, 200);
                 onPage = sk_document_pdf_defer_structure_element_tree(document.Handle);
                 NodeId(canvas, 4);
-                canvas.DrawText("A paragraph", 20, 30, font, paint);
+                TextOrBox(canvas, "A paragraph", 20, 30, font, paint);
                 NodeId(canvas, 3);
                 canvas.DrawRect(200, 20, 60, 40, paint);
                 NodeId(canvas, 99);
@@ -271,7 +287,7 @@ static bool Deferred()
                 document.EndPage();
                 canvas = document.BeginPage(300, 200);
                 NodeId(canvas, 5);
-                canvas.DrawText("Its second page", 20, 30, font, paint);
+                TextOrBox(canvas, "Its second page", 20, 30, font, paint);
                 document.EndPage();
                 if (tree)
                 {
