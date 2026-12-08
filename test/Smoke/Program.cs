@@ -191,14 +191,15 @@ static bool Tagged()
             return data.ToArray();
         }
         var tagged = Encoding.Latin1.GetString(Write(true, true, out bool given, out bool second, out bool late));
-        int marks = 0;
-        for (int at = tagged.IndexOf("BDC", StringComparison.Ordinal); at >= 0; at = tagged.IndexOf("BDC", at + 1, StringComparison.Ordinal)) marks++;
+        // the structure's marked runs, not every BDC: the backend also opens a /Span with /ActualText around a cluster whose
+        // glyph does not map back to its text, which a font of Linux's (fontconfig's sans-serif) needs in "A paragraph"
+        int marks = System.Text.RegularExpressions.Regex.Matches(tagged, @"/MCID \d+ >>BDC").Count;
         string[] expected = ["/StructTreeRoot", "/MarkInfo", "/S /Document", "/Lang (en)", "/S /P", "/S /Figure", "/Alt (A box)",
             "/Placement /Block", "/RowSpan 1", "/Headers [(node00000002)]", "/MCID 0 >>BDC", "/MCID 2 >>BDC"];
         var missing = expected.Where(e => !tagged.Contains(e, StringComparison.Ordinal)).ToList();
         bool same = Write(false, true, out _, out _, out _).AsSpan().SequenceEqual(Write(false, false, out _, out _, out _));
-        var runs = System.Text.RegularExpressions.Regex.Matches(tagged, @"/[A-Za-z]+( <<[^>]*>>)? ?BDC").Select(m => m.Value);
-        Console.WriteLine($"tagged: marked runs {string.Join(", ", runs)}");
+        var runs = System.Text.RegularExpressions.Regex.Matches(tagged, @"/[A-Za-z]+ ?(<<[^>]*>>)? ?BDC").Select(m => m.Value.Length > 60 ? m.Value[..60] + "..." : m.Value);
+        Console.WriteLine($"tagged: BDC {string.Join(", ", runs)}");
         Console.WriteLine($"tagged: tree given {given}, a second {second}, after the first page {late}, {marks} marked runs" +
             $"{(missing.Count > 0 ? ", missing " + string.Join(" ", missing) : "")}; node IDs without a tree {(same ? "change nothing" : "CHANGE THE BYTES")}");
         return given && !second && !late && marks == 3 && missing.Count == 0 && same;
