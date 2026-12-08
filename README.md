@@ -1,9 +1,10 @@
 # SSRS2's SkiaSharp native library
 
 SkiaSharp's native library (`libSkiaSharp`) as [SSRS2](https://ssrs2.net) builds it: SkiaSharp 3.119.4's own sources
-and build scripts, with three changes: a PDF's streams are deflated at the zlib level the document asks for, zlib's
+and build scripts, with four changes: a PDF's streams are deflated at the zlib level the document asks for, zlib's
 fastest when it names none; the PDF backend writes each run of text without asking again what it knows of the run's
-font; and a thread waiting for one of Skia's locks spins a few microseconds before it sleeps. It takes the place of the library in the `SkiaSharp.NativeAssets.*` 3.119.4 packages: same file
+font; a thread waiting for one of Skia's locks spins a few microseconds before it sleeps; and a PDF document can be given
+a structure tree, which makes it a tagged PDF. It takes the place of the library in the `SkiaSharp.NativeAssets.*` 3.119.4 packages: same file
 name, same API, used with the `SkiaSharp` 3.119.4 package.
 
 On SSRS2's 300-page test report, writing the PDF took 248 ms against 315 ms with SkiaSharp's own library (warm, on an
@@ -48,6 +49,22 @@ in one process with the same fonts queued on them. `SkSemaphore::wait` now first
 sleeper was woken for), up to 200 pauses on x86 and 1,000 `isb` on ARM, then sleeps as before. SSRS2's report corpus
 rendered as PDF on eight threads at once (720 documents): 6.8 to 7.0 s against 5.6 to 5.8 s (macOS arm64); a document
 alone the same. The smoke test writes documents on eight threads at once, each the same bytes as one written alone.
+
+`patches/skia/0004-pdf-structure-tree.patch`: a tagged PDF through the C API. Skia's PDF backend writes one from a
+structure element tree (`SkPDF::Metadata::fStructureElementTreeRoot`), which SkiaSharp's metadata cannot carry:
+`sk_document_pdf_set_structure_element_tree` gives one to a document made by `sk_document_create_pdf_*`, before its first
+page, once (`SkPDF::SetStructureElementTree`, which the patch adds beside `SkPDF::SetNodeId`). The tree is an array of
+elements in depth-first order, each with its type, node ID and other node IDs (`fAdditionalNodeIds`: content drawn under
+them is the element's too), alternative text, language, its parent's index and its attributes (`SkPDF::AttributeList`'s
+five kinds), checked whole (each ID of one element) and copied by the document. Content drawn while a node ID is set
+(`sk_canvas_draw_annotation` with the key `PDF_Node_Key` and the ID's four bytes, as `SkPDF::SetNodeId` draws it) is
+marked as that element's; paths and points are now marked as text and images were, so that a tagged document's rules,
+borders and backgrounds belong to their elements. A document told before its first page
+(`sk_document_pdf_defer_structure_element_tree`, `SkPDF::DeferStructureElementTree`) takes its tree any time before it
+closes, after its pages: content drawn while any node ID is set is marked as it is drawn, and joined to the element of
+that ID when the tree comes, the root's when no element has it; closed without a tree, its content is marked and it has
+no structure. Without a tree or a deferral nothing changes: node IDs write the bytes they wrote before. The smoke test
+gives a document a tree before its first page, and another after its pages, and reads them back from the PDF.
 
 Everything else is SkiaSharp's: its revision is in `skiasharp_revision` (SkiaSharp
 [f568ac9](https://github.com/mono/SkiaSharp/commit/f568ac94dd768ef9a2f593537cfde2dd0d348ef5), the 3.119.4 release, and

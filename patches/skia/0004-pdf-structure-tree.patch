@@ -1,0 +1,493 @@
+diff --git a/include/c/sk_document.h b/include/c/sk_document.h
+index a216897..bb5d3cd 100644
+--- a/include/c/sk_document.h
++++ b/include/c/sk_document.h
+@@ -21,6 +21,22 @@ SK_C_API sk_document_t* sk_document_create_pdf_from_stream_with_metadata(sk_wstr
+ 
+ SK_C_API sk_document_t* sk_document_create_xps_from_stream(sk_wstream_t* stream, float dpi);
+ 
++// A PDF document's structure element tree (SkPDF::SetStructureElementTree), which makes it a tagged PDF: content drawn
++// while a node ID is set (sk_canvas_draw_annotation, key "PDF_Node_Key", the ID's four bytes) is marked as the element of
++// that ID. Only for a document of sk_document_create_pdf_*, before its first page (any time before it closes after
++// sk_document_pdf_defer_structure_element_tree), once. False (and nothing changed) otherwise, or when the tree is not as
++// sk_document_pdf_structure_element_t says.
++SK_C_API bool sk_document_pdf_set_structure_element_tree(sk_document_t* document,
++    const sk_document_pdf_structure_element_t* elements, size_t elementCount,
++    const sk_document_pdf_attribute_t* attributes, size_t attributeCount);
++
++// A PDF document's structure element tree to come later (SkPDF::DeferStructureElementTree): its pages can be drawn first,
++// content drawn while any node ID is set marked, and the tree given by sk_document_pdf_set_structure_element_tree any time
++// before the document closes; content of an ID no element has is the root's. A document closed without its tree has its
++// content marked and no structure. Only for a document of sk_document_create_pdf_*, before its first page, once; false
++// (and nothing changed) otherwise.
++SK_C_API bool sk_document_pdf_defer_structure_element_tree(sk_document_t* document);
++
+ SK_C_API sk_canvas_t* sk_document_begin_page(sk_document_t* document, float width, float height, const sk_rect_t* content);
+ SK_C_API void sk_document_end_page(sk_document_t* document);
+ SK_C_API void sk_document_close(sk_document_t* document);
+diff --git a/include/c/sk_types.h b/include/c/sk_types.h
+index dab0ae3..a9b6108 100644
+--- a/include/c/sk_types.h
++++ b/include/c/sk_types.h
+@@ -829,6 +829,45 @@ typedef struct {
+     int                         fEncodingQuality;
+ } sk_document_pdf_metadata_t;
+ 
++typedef enum {
++    INT_SK_DOCUMENT_PDF_ATTRIBUTE_KIND,
++    FLOAT_SK_DOCUMENT_PDF_ATTRIBUTE_KIND,
++    NAME_SK_DOCUMENT_PDF_ATTRIBUTE_KIND,
++    FLOAT_ARRAY_SK_DOCUMENT_PDF_ATTRIBUTE_KIND,
++    NODE_ID_ARRAY_SK_DOCUMENT_PDF_ATTRIBUTE_KIND,
++} sk_document_pdf_attribute_kind_t;
++
++// An attribute of a structure element (SkPDF::AttributeList): its owner ("List", "Table", "PrintField"...) and name
++// (PDF 32000-1:2008, 14.8.5), and a value of its kind: fInt, fFloat, fName, or fCount values at fFloats or fNodeIds.
++typedef struct {
++    const char*                      fOwner;
++    const char*                      fName;
++    sk_document_pdf_attribute_kind_t fKind;
++    int32_t                          fInt;
++    float                            fFloat;
++    const char*                      fNameValue;
++    const float*                     fFloats;
++    const int32_t*                   fNodeIds;
++    size_t                           fCount;
++} sk_document_pdf_attribute_t;
++
++// An element of a PDF's structure tree (SkPDF::StructureElementNode). A tree is an array of them in depth-first order,
++// the root first: each names its parent by its index in the array, which is before its own (-1 for the root, and only
++// the root), children in their order; its attributes are fAttributeCount of the attribute array from fFirstAttribute.
++// Content drawn under fNodeId, or under one of the fAdditionalNodeIdCount IDs at fAdditionalNodeIds, is the element's:
++// every ID of a tree is its one element's. Texts are UTF-8, null for none.
++typedef struct {
++    int32_t        fNodeId;
++    int32_t        fParent;
++    const char*    fType;
++    const char*    fAlt;
++    const char*    fLang;
++    size_t         fFirstAttribute;
++    size_t         fAttributeCount;
++    const int32_t* fAdditionalNodeIds;
++    size_t         fAdditionalNodeIdCount;
++} sk_document_pdf_structure_element_t;
++
+ typedef struct {
+     sk_colorspace_t* colorspace;
+     int32_t          width;
+diff --git a/include/docs/SkPDFDocument.h b/include/docs/SkPDFDocument.h
+index 8abb19e..6907bcf 100644
+--- a/include/docs/SkPDFDocument.h
++++ b/include/docs/SkPDFDocument.h
+@@ -192,6 +192,34 @@ struct Metadata {
+ */
+ SK_API void SetNodeId(SkCanvas* dst, int nodeID);
+ 
++/** Give a PDF document, made by MakeDocument without fStructureElementTreeRoot, its
++    structure element tree, as fStructureElementTreeRoot would have: content drawn
++    while a node ID of the tree is set (SetNodeId) is marked as that node's.
++    The tree is copied.  Only before the document's first page (any time before the
++    document closes after DeferStructureElementTree), and once.
++
++    @param document  A document made by SkPDF::MakeDocument.
++    @param root      The root of the tree.
++    @return          false (and nothing changed) after the first page began (unless the
++                     tree was deferred), after the document closed, when the document
++                     has a tree already, or when root is null.
++*/
++SK_API bool SetStructureElementTree(SkDocument* document, StructureElementNode* root);
++
++/** Say that a PDF document, made by MakeDocument without fStructureElementTreeRoot, gets
++    its structure element tree later, from SetStructureElementTree, any time before it
++    closes: its pages can be drawn first.  Until the tree comes, content drawn while any
++    node ID is set (SetNodeId) is marked; once it comes, that content is the node's of that
++    ID (a node's fNodeId or one of its fAdditionalNodeIds), or the root's when no node has
++    the ID.  A document closed without its tree has its content marked and no structure.
++    Only before the document's first page, and once.
++
++    @param document  A document made by SkPDF::MakeDocument.
++    @return          false (and nothing changed) after the first page began, when the
++                     document has a tree or a deferral already, or after it closed.
++*/
++SK_API bool DeferStructureElementTree(SkDocument* document);
++
+ /** Create a PDF-backed document, writing the results into a SkWStream.
+ 
+     PDF pages are sized in point units. 1 pt == 1/72 inch == 127/360 mm.
+diff --git a/src/c/sk_document.cpp b/src/c/sk_document.cpp
+index d1f88ad..dd3ac1a 100644
+--- a/src/c/sk_document.cpp
++++ b/src/c/sk_document.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "src/c/sk_types_priv.h"
+ 
++#include <unordered_set>
++
+ void sk_document_unref(sk_document_t* document) {
+     SkSafeUnref(AsDocument(document));
+ }
+@@ -43,6 +45,97 @@ sk_document_t* sk_document_create_pdf_from_stream_with_metadata(sk_wstream_t* st
+     return ToDocument(SkPDF::MakeDocument(AsWStream(stream), WithDeflateLevel(AsDocumentPDFMetadata(cmetadata))).release());
+ }
+ 
++static bool AppendAttribute(SkPDF::AttributeList& list, const sk_document_pdf_attribute_t& a) {
++    if (!a.fOwner || !a.fName) {
++        return false;
++    }
++    switch (a.fKind) {
++        case INT_SK_DOCUMENT_PDF_ATTRIBUTE_KIND:
++            list.appendInt(a.fOwner, a.fName, a.fInt);
++            return true;
++        case FLOAT_SK_DOCUMENT_PDF_ATTRIBUTE_KIND:
++            list.appendFloat(a.fOwner, a.fName, a.fFloat);
++            return true;
++        case NAME_SK_DOCUMENT_PDF_ATTRIBUTE_KIND:
++            if (!a.fNameValue) {
++                return false;
++            }
++            list.appendName(a.fOwner, a.fName, a.fNameValue);
++            return true;
++        case FLOAT_ARRAY_SK_DOCUMENT_PDF_ATTRIBUTE_KIND:
++            if (a.fCount && !a.fFloats) {
++                return false;
++            }
++            list.appendFloatArray(a.fOwner, a.fName, std::vector<float>(a.fFloats, a.fFloats + a.fCount));
++            return true;
++        case NODE_ID_ARRAY_SK_DOCUMENT_PDF_ATTRIBUTE_KIND:
++            if (a.fCount && !a.fNodeIds) {
++                return false;
++            }
++            list.appendNodeIdArray(a.fOwner, a.fName, std::vector<int>(a.fNodeIds, a.fNodeIds + a.fCount));
++            return true;
++    }
++    return false;
++}
++
++bool sk_document_pdf_set_structure_element_tree(sk_document_t* document,
++        const sk_document_pdf_structure_element_t* elements, size_t elementCount,
++        const sk_document_pdf_attribute_t* attributes, size_t attributeCount) {
++    if (!document || !elements || elementCount == 0 || elements[0].fParent != -1 || (attributeCount && !attributes)) {
++        return false;
++    }
++    // The tree is made whole first (each element under a parent made before it, each node ID of one element), then given
++    // to the document, which copies it: nothing is changed when the array is not a tree.
++    std::unique_ptr<SkPDF::StructureElementNode> root;
++    std::vector<SkPDF::StructureElementNode*> made(elementCount, nullptr);
++    std::unordered_set<int32_t> ids;
++    for (size_t i = 0; i < elementCount; ++i) {
++        const sk_document_pdf_structure_element_t& e = elements[i];
++        if ((i == 0) != (e.fParent == -1) || (i > 0 && (e.fParent < 0 || static_cast<size_t>(e.fParent) >= i))) {
++            return false;
++        }
++        if (e.fFirstAttribute > attributeCount || e.fAttributeCount > attributeCount - e.fFirstAttribute) {
++            return false;
++        }
++        if ((e.fAdditionalNodeIdCount && !e.fAdditionalNodeIds) || !ids.insert(e.fNodeId).second) {
++            return false;
++        }
++        for (size_t a = 0; a < e.fAdditionalNodeIdCount; ++a) {
++            if (!ids.insert(e.fAdditionalNodeIds[a]).second) {
++                return false;
++            }
++        }
++        auto node = std::make_unique<SkPDF::StructureElementNode>();
++        node->fNodeId = e.fNodeId;
++        node->fAdditionalNodeIds.assign(e.fAdditionalNodeIds, e.fAdditionalNodeIds + e.fAdditionalNodeIdCount);
++        if (e.fType) {
++            node->fTypeString = e.fType;
++        }
++        if (e.fAlt) {
++            node->fAlt = e.fAlt;
++        }
++        if (e.fLang) {
++            node->fLang = e.fLang;
++        }
++        for (size_t a = 0; a < e.fAttributeCount; ++a) {
++            if (!AppendAttribute(node->fAttributes, attributes[e.fFirstAttribute + a])) {
++                return false;
++            }
++        }
++        made[i] = node.get();
++        if (i == 0) {
++            root = std::move(node);
++        } else {
++            made[e.fParent]->fChildVector.push_back(std::move(node));
++        }
++    }
++    return SkPDF::SetStructureElementTree(AsDocument(document), root.get());
++}
++
++bool sk_document_pdf_defer_structure_element_tree(sk_document_t* document) {
++    return document && SkPDF::DeferStructureElementTree(AsDocument(document));
++}
++
+ sk_document_t* sk_document_create_xps_from_stream(sk_wstream_t* stream, float dpi) {
+     return ToDocument(SkXPS::MakeDocument(AsWStream(stream), dpi).release());
+ }
+diff --git a/src/pdf/SkPDFDevice.cpp b/src/pdf/SkPDFDevice.cpp
+index 8b20c27..c227257 100644
+--- a/src/pdf/SkPDFDevice.cpp
++++ b/src/pdf/SkPDFDevice.cpp
+@@ -452,6 +452,8 @@ void SkPDFDevice::drawPoints(SkCanvas::PointMode mode,
+         return;
+     }
+     SkDynamicMemoryWStream* contentStream = content.stream();
++    // (marked as the node set, as text and images are: nothing is written without a structure tree naming it)
++    ScopedOutputMarkedContentTags mark(fNodeId, fDocument, contentStream);
+     switch (mode) {
+         case SkCanvas::kPolygon_PointMode:
+             SkPDFUtils::MoveTo(points[0].fX, points[0].fY, contentStream);
+@@ -622,6 +624,8 @@ void SkPDFDevice::internalDrawPath(const SkClipStack& clipStack,
+     if (!content) {
+         return;
+     }
++    // (marked as the node set, as text and images are: nothing is written without a structure tree naming it)
++    ScopedOutputMarkedContentTags mark(fNodeId, fDocument, content.stream());
+     constexpr SkScalar kToleranceScale = 0.0625f;  // smaller = better conics (circles).
+     SkScalar matrixScale = matrix.mapRadius(1.0f);
+     SkScalar tolerance = matrixScale > 0.0f ? kToleranceScale / matrixScale : kToleranceScale;
+diff --git a/src/pdf/SkPDFDocument.cpp b/src/pdf/SkPDFDocument.cpp
+index 4aebb79..9154ac2 100644
+--- a/src/pdf/SkPDFDocument.cpp
++++ b/src/pdf/SkPDFDocument.cpp
+@@ -219,6 +219,7 @@ SkPDFDocument::SkPDFDocument(SkWStream* stream,
+     }
+     if (fMetadata.fStructureElementTreeRoot) {
+         fTagTree.init(fMetadata.fStructureElementTreeRoot);
++        fHasTagTree = true;
+     }
+     fExecutor = fMetadata.fExecutor;
+ }
+@@ -580,6 +581,7 @@ SkString SkPDFDocument::nextFontSubsetTag() {
+ 
+ void SkPDFDocument::onClose(SkWStream* stream) {
+     SkASSERT(fCanvas.imageInfo().dimensions().isZero());
++    fTagTreeClosed = true;
+     if (fPages.empty()) {
+         this->waitForJobs();
+         return;
+@@ -642,6 +644,34 @@ void SkPDF::SetNodeId(SkCanvas* canvas, int nodeID) {
+     canvas->drawAnnotation({0, 0, 0, 0}, key, payload.get());
+ }
+ 
++bool SkPDFDocument::setStructureElementTree(SkPDF::StructureElementNode* root) {
++    // (after a deferral, any time until the document closes; else before its first page)
++    if (!root || fHasTagTree || fTagTreeClosed ||
++        (!fTagTreeDeferred && (!fPageRefs.empty() || !fPages.empty()))) {
++        return false;
++    }
++    fTagTree.init(root);
++    fHasTagTree = true;
++    return true;
++}
++
++bool SkPDFDocument::deferStructureElementTree() {
++    if (fHasTagTree || fTagTreeDeferred || fTagTreeClosed || !fPageRefs.empty() || !fPages.empty()) {
++        return false;
++    }
++    fTagTree.defer();
++    fTagTreeDeferred = true;
++    return true;
++}
++
++bool SkPDF::SetStructureElementTree(SkDocument* document, StructureElementNode* root) {
++    return document && static_cast<SkPDFDocument*>(document)->setStructureElementTree(root);
++}
++
++bool SkPDF::DeferStructureElementTree(SkDocument* document) {
++    return document && static_cast<SkPDFDocument*>(document)->deferStructureElementTree();
++}
++
+ sk_sp<SkDocument> SkPDF::MakeDocument(SkWStream* stream, const SkPDF::Metadata& metadata) {
+     SkPDF::Metadata meta = metadata;
+     if (meta.fRasterDPI <= 0) {
+diff --git a/src/pdf/SkPDFDocumentPriv.h b/src/pdf/SkPDFDocumentPriv.h
+index 477831d..872cace 100644
+--- a/src/pdf/SkPDFDocumentPriv.h
++++ b/src/pdf/SkPDFDocumentPriv.h
+@@ -136,6 +136,10 @@ public:
+     void incrementJobCount();
+     void signalJobComplete();
+     size_t currentPageIndex() { return fPages.size(); }
++    // The structure element tree given after the document was made (SkPDF::SetStructureElementTree), or deferred
++    // to any time before the document closes (SkPDF::DeferStructureElementTree).
++    bool setStructureElementTree(SkPDF::StructureElementNode* root);
++    bool deferStructureElementTree();
+     size_t pageCount() { return fPageRefs.size(); }
+ 
+     const SkMatrix& currentPageTransform() const;
+@@ -196,6 +200,9 @@ private:
+ 
+     // For tagged PDFs.
+     SkPDFTagTree fTagTree;
++    bool fHasTagTree = false;
++    bool fTagTreeDeferred = false;
++    bool fTagTreeClosed = false;
+ 
+     SkMutex fMutex;
+     SkSemaphore fSemaphore;
+diff --git a/src/pdf/SkPDFTag.cpp b/src/pdf/SkPDFTag.cpp
+index 632e07c..845b902 100644
+--- a/src/pdf/SkPDFTag.cpp
++++ b/src/pdf/SkPDFTag.cpp
+@@ -159,18 +159,54 @@ void SkPDFTagTree::init(SkPDF::StructureElementNode* node) {
+         fRoot = fArena.make<SkPDFTagNode>();
+         Copy(*node, fRoot, &fArena, &fNodeMap);
+     }
++    if (!fRoot || !fDeferred) {
++        return;
++    }
++    // A deferred tree: the marks made before it, each page's in their order (their IDs are their places), and the
++    // annotations, are joined to their nodes.
++    for (int j = 0; j < fPendingMarksPerPage.size(); ++j) {
++        while (fMarksPerPage.size() < j + 1) {
++            fMarksPerPage.push_back();
++        }
++        TArray<SkPDFTagNode*>& pageMarks = fMarksPerPage[j];
++        for (int nodeId : fPendingMarksPerPage[j]) {
++            SkPDFTagNode* tag = this->find(nodeId);
++            tag->fMarkedContent.push_back({SkToUInt(j), pageMarks.size()});
++            pageMarks.push_back(tag);
++        }
++    }
++    fPendingMarksPerPage.clear();
++    for (int nodeId : fParentTreeAnnotationNodeIds) {
++        this->find(nodeId)->fCanDiscard = SkPDFTagNode::kNo;
++    }
++    for (const PendingAnnotation& annotation : fPendingAnnotations) {
++        this->find(annotation.fNodeId)->fAnnotations.push_back(
++                {annotation.fPageIndex, annotation.fAnnotationRef});
++    }
++    fPendingAnnotations.clear();
++}
++
++SkPDFTagNode* SkPDFTagTree::find(int nodeId) {
++    SkPDFTagNode** tagPtr = fNodeMap.find(nodeId);
++    return tagPtr ? *tagPtr : fDeferred ? fRoot : nullptr;
+ }
+ 
+ int SkPDFTagTree::createMarkIdForNodeId(int nodeId, unsigned pageIndex) {
+     if (!fRoot) {
+-        return -1;
++        if (!fDeferred) {
++            return -1;
++        }
++        while (SkToUInt(fPendingMarksPerPage.size()) < pageIndex + 1) {
++            fPendingMarksPerPage.push_back();
++        }
++        TArray<int>& pageMarks = fPendingMarksPerPage[pageIndex];
++        pageMarks.push_back(nodeId);
++        return pageMarks.size() - 1;
+     }
+-    SkPDFTagNode** tagPtr = fNodeMap.find(nodeId);
+-    if (!tagPtr) {
++    SkPDFTagNode* tag = this->find(nodeId);
++    if (!tag) {
+         return -1;
+     }
+-    SkPDFTagNode* tag = *tagPtr;
+-    SkASSERT(tag);
+     while (SkToUInt(fMarksPerPage.size()) < pageIndex + 1) {
+         fMarksPerPage.push_back();
+     }
+@@ -182,17 +218,16 @@ int SkPDFTagTree::createMarkIdForNodeId(int nodeId, unsigned pageIndex) {
+ }
+ 
+ int SkPDFTagTree::createStructParentKeyForNodeId(int nodeId, unsigned pageIndex) {
+-    if (!fRoot) {
++    if (!fRoot && !fDeferred) {
+         return -1;
+     }
+-    SkPDFTagNode** tagPtr = fNodeMap.find(nodeId);
+-    if (!tagPtr) {
+-        return -1;
++    if (fRoot) {
++        SkPDFTagNode* tag = this->find(nodeId);
++        if (!tag) {
++            return -1;
++        }
++        tag->fCanDiscard = SkPDFTagNode::kNo;
+     }
+-    SkPDFTagNode* tag = *tagPtr;
+-    SkASSERT(tag);
+-
+-    tag->fCanDiscard = SkPDFTagNode::kNo;
+ 
+     int nextStructParentKey = kFirstAnnotationStructParentKey +
+         static_cast<int>(fParentTreeAnnotationNodeIds.size());
+@@ -274,14 +309,15 @@ SkPDFIndirectReference SkPDFTagTree::PrepareTagTreeToEmit(SkPDFIndirectReference
+ 
+ void SkPDFTagTree::addNodeAnnotation(int nodeId, SkPDFIndirectReference annotationRef, unsigned pageIndex) {
+     if (!fRoot) {
++        if (fDeferred) {
++            fPendingAnnotations.push_back({nodeId, annotationRef, pageIndex});
++        }
+         return;
+     }
+-    SkPDFTagNode** tagPtr = fNodeMap.find(nodeId);
+-    if (!tagPtr) {
++    SkPDFTagNode* tag = this->find(nodeId);
++    if (!tag) {
+         return;
+     }
+-    SkPDFTagNode* tag = *tagPtr;
+-    SkASSERT(tag);
+ 
+     SkPDFTagNode::AnnotationInfo annotationInfo = {pageIndex, annotationRef};
+     tag->fAnnotations.push_back(annotationInfo);
+@@ -327,11 +363,10 @@ SkPDFIndirectReference SkPDFTagTree::makeStructTreeRoot(SkPDFDocument* doc) {
+         int nodeId = fParentTreeAnnotationNodeIds[j];
+         int structParentKey = kFirstAnnotationStructParentKey + static_cast<int>(j);
+ 
+-        SkPDFTagNode** tagPtr = fNodeMap.find(nodeId);
+-        if (!tagPtr) {
++        SkPDFTagNode* tag = this->find(nodeId);
++        if (!tag) {
+             continue;
+         }
+-        SkPDFTagNode* tag = *tagPtr;
+         parentTreeNums->appendInt(structParentKey);
+         parentTreeNums->appendRef(tag->fRef);
+     }
+diff --git a/src/pdf/SkPDFTag.h b/src/pdf/SkPDFTag.h
+index b783910..b15f12c 100644
+--- a/src/pdf/SkPDFTag.h
++++ b/src/pdf/SkPDFTag.h
+@@ -22,6 +22,9 @@ public:
+     SkPDFTagTree();
+     ~SkPDFTagTree();
+     void init(SkPDF::StructureElementNode*);
++    // The tree comes later (init, before the document closes): until then, content drawn with any node ID is marked
++    // and kept by its node ID, and joined to the node of that ID when the tree comes (the root when no node has it).
++    void defer() { fDeferred = true; }
+     // Used to allow marked content to refer to its corresponding structure
+     // tree node, via a page entry in the parent tree. Returns -1 if no
+     // mark ID.
+@@ -49,6 +52,8 @@ private:
+     SkPDFIndirectReference PrepareTagTreeToEmit(SkPDFIndirectReference parent,
+                                                 SkPDFTagNode* node,
+                                                 SkPDFDocument* doc);
++    // The node of a node ID: in a deferred tree, the root for an ID no node has.
++    SkPDFTagNode* find(int nodeId);
+ 
+     SkArenaAlloc fArena;
+     skia_private::THashMap<int, SkPDFTagNode*> fNodeMap;
+@@ -57,6 +62,17 @@ private:
+     std::vector<IDTreeEntry> fIdTreeEntries;
+     std::vector<int> fParentTreeAnnotationNodeIds;
+ 
++    // A deferred tree's marks and annotations made before it came: each page's node IDs in the order of their marks,
++    // and the annotations with their node IDs.
++    bool fDeferred = false;
++    skia_private::TArray<skia_private::TArray<int>> fPendingMarksPerPage;
++    struct PendingAnnotation {
++        int fNodeId;
++        SkPDFIndirectReference fAnnotationRef;
++        unsigned fPageIndex;
++    };
++    std::vector<PendingAnnotation> fPendingAnnotations;
++
+     SkPDFTagTree(const SkPDFTagTree&) = delete;
+     SkPDFTagTree& operator=(const SkPDFTagTree&) = delete;
+ };
