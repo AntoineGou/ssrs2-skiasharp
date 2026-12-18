@@ -116,6 +116,7 @@ jobs:
       # (the smoke test's font is one of HarfBuzz's own test fonts, from the same checked source release)
       - name: Fetch HarfBuzz's source release
         if: env.SELECTED == 'true'
+        timeout-minutes: 5
         shell: bash
         run: |
           curl -sSfL -o "harfbuzz-$HB_VERSION.tar.xz" "https://github.com/harfbuzz/harfbuzz/releases/download/$HB_VERSION/harfbuzz-$HB_VERSION.tar.xz"

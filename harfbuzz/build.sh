@@ -12,8 +12,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 tarball=${1:?usage: build.sh <tarball> <rid> <out folder>}; rid=${2:?rid}; out=${3:?out folder}
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-tar -xJf "$tarball" -C "$work"
-src=$(echo "$work"/harfbuzz-*)
+# (only what the build takes: the sources and the licence, not the test data)
+top=$(basename "$tarball" .tar.xz)
+tar -xJf "$tarball" -C "$work" "$top/src" "$top/COPYING"
+src="$work/$top"
+echo "extracted $top/src and COPYING: $(find "$src" -type f | wc -l | tr -d ' ') files"
 for p in "$here"/*.patch; do (cd "$src" && patch -p1 < "$p"); done
 # (the subsetter's sources harfbuzz-subset.cc names and harfbuzz.cc does not: both amalgamations hold the core)
 grep -o '"[^"]*\.cc"' "$src/src/harfbuzz.cc" | sort -u > "$work/core.txt"

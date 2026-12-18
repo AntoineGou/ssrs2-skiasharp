@@ -14,10 +14,12 @@ New-Item -ItemType Directory $work | Out-Null
 
 # (System32's bsdtar by its full path: Git's GNU tar on the PATH reads "C:" in a path as a remote host)
 $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-Step "extract $Tarball with $tar ($((Get-Item $tar).VersionInfo.FileVersion)) into $work"
-& $tar -xf $Tarball -C $work
+# (only what the build takes, the sources and the licence: the whole release, test data included, never ended extracting)
+$top = [IO.Path]::GetFileName($Tarball) -replace '\.tar\.xz$', ''
+Step "extract $top/src and $top/COPYING of $Tarball with $tar ($((Get-Item $tar).VersionInfo.FileVersion)) into $work"
+& $tar -xf $Tarball -C $work "$top/src" "$top/COPYING"
 if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
-$src = (Get-ChildItem $work -Directory | Select-Object -First 1).FullName
+$src = Join-Path $work $top
 Step "extracted: $src, $((Get-ChildItem $src -Recurse -File).Count) files"
 
 foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '*.patch')) {
