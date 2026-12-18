@@ -57,25 +57,35 @@ jobs:
           curl -sSfL -o "harfbuzz-$HB_VERSION.tar.xz" "https://github.com/harfbuzz/harfbuzz/releases/download/$HB_VERSION/harfbuzz-$HB_VERSION.tar.xz"
           echo "$HB_SHA256  harfbuzz-$HB_VERSION.tar.xz" > hb.sha256
           if command -v sha256sum >/dev/null; then sha256sum -c hb.sha256; else shasum -a 256 -c hb.sha256; fi
+      # (the two members the build takes, by bash's tar on every runner, Git for Windows' GNU tar there; relative paths
+      # only; System32's tar never got through the .tar.xz on windows-2022)
+      - name: Extract the sources
+        if: env.SELECTED == 'true'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          mkdir -p hbsrc
+          tar -xJf "harfbuzz-$HB_VERSION.tar.xz" -C hbsrc "harfbuzz-$HB_VERSION/src" "harfbuzz-$HB_VERSION/COPYING"
+          echo "extracted: $(find hbsrc -type f | wc -l) files"
       - name: Build
         if: env.SELECTED == 'true' && runner.os == 'macOS'
-        run: ./harfbuzz/build.sh "harfbuzz-$HB_VERSION.tar.xz" ${{ matrix.rid }} out
+        run: ./harfbuzz/build.sh "hbsrc/harfbuzz-$HB_VERSION" ${{ matrix.rid }} out
       - name: Build
         if: env.SELECTED == 'true' && runner.os == 'Linux' && startsWith(matrix.image, 'debian')
         run: >
           docker run --rm -v "$PWD:/w" -w /w -e HB_VERSION ${{ matrix.image }} bash -c
-          "$DEBIAN_ARCHIVE && apt-get update -qq && apt-get install -y -qq ${{ matrix.cross && format('g++-{0} binutils-{0}', matrix.cross) || 'g++' }} xz-utils patch >/dev/null
-          && ${{ matrix.cross && format('CXX={0}-g++ STRIP={0}-strip', matrix.cross) || '' }} ./harfbuzz/build.sh harfbuzz-$HB_VERSION.tar.xz ${{ matrix.rid }} out"
+          "$DEBIAN_ARCHIVE && apt-get update -qq && apt-get install -y -qq ${{ matrix.cross && format('g++-{0} binutils-{0}', matrix.cross) || 'g++' }} patch >/dev/null
+          && ${{ matrix.cross && format('CXX={0}-g++ STRIP={0}-strip', matrix.cross) || '' }} ./harfbuzz/build.sh hbsrc/harfbuzz-$HB_VERSION ${{ matrix.rid }} out"
       - name: Build
         if: env.SELECTED == 'true' && runner.os == 'Linux' && startsWith(matrix.image, 'alpine')
         run: >
           docker run --rm -v "$PWD:/w" -w /w -e HB_VERSION ${{ matrix.image }} sh -c
-          "apk add --no-cache -q bash g++ xz patch binutils && ./harfbuzz/build.sh harfbuzz-$HB_VERSION.tar.xz ${{ matrix.rid }} out"
+          "apk add --no-cache -q bash g++ patch binutils && ./harfbuzz/build.sh hbsrc/harfbuzz-$HB_VERSION ${{ matrix.rid }} out"
       - name: Build
         if: env.SELECTED == 'true' && runner.os == 'Windows'
         timeout-minutes: 10
         shell: pwsh
-        run: ./harfbuzz/build.ps1 "harfbuzz-$env:HB_VERSION.tar.xz" ${{ matrix.arch }} out
+        run: ./harfbuzz/build.ps1 "hbsrc/harfbuzz-$env:HB_VERSION" ${{ matrix.arch }} out
       - uses: actions/upload-artifact@v4
         if: env.SELECTED == 'true'
         with:

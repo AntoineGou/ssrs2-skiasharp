@@ -1,26 +1,25 @@
 # HarfBuzz's shaper and subsetter in one library for Windows (build.sh says what and why), with MSVC from the Visual
-# Studio the runner carries: ./build.ps1 <harfbuzz-<version>.tar.xz> <x64|x86|arm64> <out folder>
+# Studio the runner carries: ./build.ps1 <source folder> <x64|x86|arm64> <out folder>
+# The source folder: the release's harfbuzz-<version> folder, at least its src/ and COPYING, extracted beforehand (the
+# workflow's bash step: System32's tar never got through the .tar.xz on windows-2022).
 # Each step says what it runs and what it produced. No repository is needed: the patches are one-line replacements,
 # applied here (each line found exactly once, or the build stops).
-param([string]$Tarball, [string]$Arch, [string]$Out)
+param([string]$Source, [string]$Arch, [string]$Out)
 $ErrorActionPreference = 'Stop'
 function Step([string]$what) { Write-Host "== $(Get-Date -Format HH:mm:ss) $what" }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$Tarball = (Resolve-Path $Tarball).Path
+$Source = (Resolve-Path $Source).Path
 $work = Join-Path $env:RUNNER_TEMP ('hb-' + [guid]::NewGuid())
 New-Item -ItemType Directory $work | Out-Null
 
-# (System32's bsdtar by its full path: Git's GNU tar on the PATH reads "C:" in a path as a remote host)
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-# (only what the build takes, the sources and the licence: the whole release, test data included, never ended extracting)
-$top = [IO.Path]::GetFileName($Tarball) -replace '\.tar\.xz$', ''
-Step "extract $top/src and $top/COPYING of $Tarball with $tar ($((Get-Item $tar).VersionInfo.FileVersion)) into $work"
-& $tar -xf $Tarball -C $work "$top/src" "$top/COPYING"
-if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
-$src = Join-Path $work $top
-Step "extracted: $src, $((Get-ChildItem $src -Recurse -File).Count) files"
+$src = Join-Path $work 'harfbuzz'
+Step "copy $Source's src and COPYING into $src"
+New-Item -ItemType Directory $src | Out-Null
+Copy-Item -Recurse (Join-Path $Source 'src') $src
+Copy-Item (Join-Path $Source 'COPYING') $src
+Step "sources: $src, $((Get-ChildItem $src -Recurse -File).Count) files"
 
 foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '*.patch')) {
   Step "apply $($p.Name)"
