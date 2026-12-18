@@ -99,12 +99,15 @@ Put the new release's commit in `skiasharp_revision`: the patches are small and 
 
 osx (arm64 and x64 in one file), win-x64, win-x86, win-arm64, linux-x64, linux-arm64, linux-arm, linux-musl-x64,
 linux-musl-arm64. The other runtimes SkiaSharp's packages carry (Linux on x86, RISC-V and LoongArch, Android's bionic)
-keep SkiaSharp's own library. HarfBuzzSharp's library is not built here.
+keep SkiaSharp's own library.
 
 ## Releases
 
 A tag (`v3.119.4-ssrs2.1`...) builds the nine libraries, loads each on a machine of its platform (`test/Smoke`), and publishes them as a
 release: a zip per runtime, their SHA-256 sums, and GitHub's build provenance attestation.
+
+HarfBuzz 15.0.0's shaper and subsetter, as one library in place of the `HarfBuzzSharp.NativeAssets.*` 8.3.1 one (same name, same exports), is built for the same nine runtimes from HarfBuzz's checked source release, with `harfbuzz/0001-no-trak.patch` (the trak table left to the caller):
+`harfbuzz/`, `.github/workflows/harfbuzz.yml`, released on tags of their own (`hb15.0.0-ssrs2.1`...) with HarfBuzz's licence (MIT-style, `HarfBuzz-COPYING.txt`) in each zip.
 
 ## Licences
 

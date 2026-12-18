@@ -1,0 +1,169 @@
+# Builds HarfBuzz (shaper and subsetter in one library, named and exported as the HarfBuzzSharp native assets' library)
+# for the nine RIDs of this repository's releases, from HarfBuzz's own source release with harfbuzz/*.patch, loads each
+# on a machine that runs it, and on a tag of its own (hb<version>-ssrs2.<n>) publishes them as a release. The SkiaSharp
+# build (build.yml, tags v*) is not touched.
+name: HarfBuzz
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only the RIDs starting so (win, linux-musl...), to try a fix; empty for all
+        default: ''
+  push:
+    tags: ['hb*']
+
+permissions:
+  contents: read
+
+env:
+  HB_VERSION: 15.0.0
+  HB_SHA256: 968536e9abd782f07f7954044c0c4020199fcdd39b41d221ec42d2a3be4a44df
+
+jobs:
+  build:
+    name: Build ${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx, runner: macos-15 }
+          - { rid: win-x64, runner: windows-2022, arch: x64 }
+          - { rid: win-x86, runner: windows-2022, arch: x86 }
+          - { rid: win-arm64, runner: windows-2022, arch: arm64 }
+          # (Linux: built in older distributions' containers, so that the library loads on their C libraries and later)
+          - { rid: linux-x64, runner: ubuntu-24.04, image: 'debian:11' }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm, image: 'debian:11' }
+          - { rid: linux-arm, runner: ubuntu-24.04, image: 'debian:11', cross: arm-linux-gnueabihf }
+          - { rid: linux-musl-x64, runner: ubuntu-24.04, image: 'alpine:3.18' }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, image: 'alpine:3.18' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Selected
+        run: echo "SELECTED=${{ inputs.only == '' || startsWith(matrix.rid, inputs.only) }}" >> "$GITHUB_ENV"
+        shell: bash
+      - uses: actions/checkout@v4
+        if: env.SELECTED == 'true'
+      - name: Fetch HarfBuzz's source release
+        if: env.SELECTED == 'true'
+        shell: bash
+        run: |
+          curl -sSfL -o "harfbuzz-$HB_VERSION.tar.xz" "https://github.com/harfbuzz/harfbuzz/releases/download/$HB_VERSION/harfbuzz-$HB_VERSION.tar.xz"
+          echo "$HB_SHA256  harfbuzz-$HB_VERSION.tar.xz" > hb.sha256
+          if command -v sha256sum >/dev/null; then sha256sum -c hb.sha256; else shasum -a 256 -c hb.sha256; fi
+      - name: Build
+        if: env.SELECTED == 'true' && runner.os == 'macOS'
+        run: ./harfbuzz/build.sh "harfbuzz-$HB_VERSION.tar.xz" ${{ matrix.rid }} out
+      - name: Build
+        if: env.SELECTED == 'true' && runner.os == 'Linux' && startsWith(matrix.image, 'debian')
+        run: >
+          docker run --rm -v "$PWD:/w" -w /w -e HB_VERSION ${{ matrix.image }} bash -c
+          "apt-get update -qq && apt-get install -y -qq ${{ matrix.cross && format('g++-{0} binutils-{0}', matrix.cross) || 'g++' }} xz-utils patch >/dev/null
+          && ${{ matrix.cross && format('CXX={0}-g++ STRIP={0}-strip', matrix.cross) || '' }} ./harfbuzz/build.sh harfbuzz-$HB_VERSION.tar.xz ${{ matrix.rid }} out"
+      - name: Build
+        if: env.SELECTED == 'true' && runner.os == 'Linux' && startsWith(matrix.image, 'alpine')
+        run: >
+          docker run --rm -v "$PWD:/w" -w /w -e HB_VERSION ${{ matrix.image }} sh -c
+          "apk add --no-cache -q bash g++ xz patch binutils && ./harfbuzz/build.sh harfbuzz-$HB_VERSION.tar.xz ${{ matrix.rid }} out"
+      - name: Build
+        if: env.SELECTED == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: ./harfbuzz/build.ps1 "harfbuzz-$env:HB_VERSION.tar.xz" ${{ matrix.arch }} out
+      - uses: actions/upload-artifact@v4
+        if: env.SELECTED == 'true'
+        with:
+          name: hb-${{ matrix.rid }}
+          path: out/
+          if-no-files-found: error
+
+  test:
+    name: Test ${{ matrix.rid }}${{ matrix.slice && format(' ({0})', matrix.slice) || '' }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx, runner: macos-15, lib: libHarfBuzzSharp.dylib }
+          - { rid: osx, runner: macos-15, lib: libHarfBuzzSharp.dylib, slice: x86_64 }
+          - { rid: win-x64, runner: windows-2022, lib: libHarfBuzzSharp.dll, python: x64 }
+          - { rid: win-x86, runner: windows-2022, lib: libHarfBuzzSharp.dll, python: x86 }
+          - { rid: win-arm64, runner: windows-11-arm, lib: libHarfBuzzSharp.dll, python: arm64 }
+          - { rid: linux-x64, runner: ubuntu-24.04, lib: libHarfBuzzSharp.so, image: 'debian:11' }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm, lib: libHarfBuzzSharp.so, image: 'debian:11' }
+          - { rid: linux-arm, runner: ubuntu-24.04, lib: libHarfBuzzSharp.so, image: 'debian:11', docker: linux/arm/v7 }
+          - { rid: linux-musl-x64, runner: ubuntu-24.04, lib: libHarfBuzzSharp.so, image: 'alpine:3.18' }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, lib: libHarfBuzzSharp.so, image: 'alpine:3.18' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Selected
+        run: echo "SELECTED=${{ inputs.only == '' || startsWith(matrix.rid, inputs.only) }}" >> "$GITHUB_ENV"
+        shell: bash
+      - uses: actions/checkout@v4
+        if: env.SELECTED == 'true'
+      - uses: actions/download-artifact@v4
+        if: env.SELECTED == 'true'
+        with:
+          name: hb-${{ matrix.rid }}
+          path: lib
+      # (the smoke test's font is one of HarfBuzz's own test fonts, from the same checked source release)
+      - name: Fetch HarfBuzz's source release
+        if: env.SELECTED == 'true'
+        shell: bash
+        run: |
+          curl -sSfL -o "harfbuzz-$HB_VERSION.tar.xz" "https://github.com/harfbuzz/harfbuzz/releases/download/$HB_VERSION/harfbuzz-$HB_VERSION.tar.xz"
+          echo "$HB_SHA256  harfbuzz-$HB_VERSION.tar.xz" > hb.sha256
+          if command -v sha256sum >/dev/null; then sha256sum -c hb.sha256; else shasum -a 256 -c hb.sha256; fi
+          tar -xJf "harfbuzz-$HB_VERSION.tar.xz" "harfbuzz-$HB_VERSION/test/shape/data/in-house/fonts/7bbd3175734d5d291e1c15271ec0cbb97b626ebf.ttf"
+      - uses: actions/setup-python@v5
+        if: env.SELECTED == 'true' && runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.python }}
+      - name: Test
+        if: env.SELECTED == 'true' && runner.os != 'Linux' && matrix.slice == ''
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} harfbuzz/smoke.py lib/${{ matrix.lib }} "harfbuzz-$HB_VERSION" "$HB_VERSION"
+      - name: Test (the x86_64 slice, under Rosetta)
+        if: env.SELECTED == 'true' && matrix.slice == 'x86_64'
+        run: arch -x86_64 /usr/bin/python3 harfbuzz/smoke.py lib/${{ matrix.lib }} "harfbuzz-$HB_VERSION" "$HB_VERSION"
+      - name: Set up QEMU
+        if: env.SELECTED == 'true' && matrix.docker == 'linux/arm/v7'
+        uses: docker/setup-qemu-action@v3
+      - name: Test (in a container)
+        if: env.SELECTED == 'true' && runner.os == 'Linux'
+        run: >
+          docker run --rm ${{ matrix.docker && format('--platform {0}', matrix.docker) || '' }} -v "$PWD:/w" -w /w -e HB_VERSION ${{ matrix.image }} sh -c
+          "(command -v apk >/dev/null && apk add --no-cache -q python3 || (apt-get update -qq && apt-get install -y -qq python3 >/dev/null))
+          && python3 harfbuzz/smoke.py lib/${{ matrix.lib }} harfbuzz-$HB_VERSION $HB_VERSION"
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/hb')
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Package
+        run: |
+          mkdir dist
+          for d in built/hb-*/; do
+            rid=$(basename "$d"); rid=${rid#hb-}
+            (cd "$d" && zip -qr "$GITHUB_WORKSPACE/dist/libHarfBuzzSharp.$rid.zip" .)
+          done
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "HarfBuzz $HB_VERSION's shaper and subsetter in one library for nine RIDs, named and exported as the HarfBuzzSharp native assets' library (libHarfBuzzSharp), from HarfBuzz's source release (sha256 $HB_SHA256) with harfbuzz/0001-no-trak.patch (the trak table is left to the caller). HarfBuzz's licence in each zip (HarfBuzz-COPYING.txt). Checksums in SHA256SUMS; build provenance attested by GitHub."

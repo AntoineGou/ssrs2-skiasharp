@@ -1,0 +1,11 @@
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -215,7 +215,7 @@
+ 
+   /* According to Ned, trak is applied by default for "modern fonts", as detected by presence of STAT table. */
+ #ifndef HB_NO_STYLE
+-  plan.apply_trak = hb_aat_layout_has_tracking (face) && face->table.STAT->has_data ();
++  plan.apply_trak = false; /* this build: the trak table is left to the caller, which applies it itself */
+ #else
+   plan.apply_trak = false;
+ #endif
