@@ -60,7 +60,7 @@ $vcArch = if ($Arch -eq 'x64') { 'x64' } elseif ($Arch -eq 'x86') { 'x64_x86' } 
 # (cl's arguments in a response file, run from a batch file: no quoting through cmd's command line)
 $rsp = Join-Path $work 'cl.rsp'
 Set-Content -Path $rsp -Value @(
-  '/nologo', '/O2', '/std:c++17', '/EHs-c-', '/GR-', '/MT', '/DNDEBUG', "/I`"$src\src`"", '/LD',
+  '/nologo', '/O2', '/bigobj', '/std:c++17', '/EHs-c-', '/GR-', '/MT', '/DNDEBUG', "/I`"$src\src`"", '/LD',
   "`"$src\src\harfbuzz.cc`"", "`"$work\subset-only.cc`"", "/Fe:`"$Out\libHarfBuzzSharp.dll`"", "/Fo:`"$work\\`"",
   '/link', '/NOLOGO', "/DEF:`"$def`"")
 $bat = Join-Path $work 'build.cmd'
