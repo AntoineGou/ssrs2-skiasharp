@@ -73,6 +73,7 @@ jobs:
           "apk add --no-cache -q bash g++ xz patch binutils && ./harfbuzz/build.sh harfbuzz-$HB_VERSION.tar.xz ${{ matrix.rid }} out"
       - name: Build
         if: env.SELECTED == 'true' && runner.os == 'Windows'
+        timeout-minutes: 10
         shell: pwsh
         run: ./harfbuzz/build.ps1 "harfbuzz-$env:HB_VERSION.tar.xz" ${{ matrix.arch }} out
       - uses: actions/upload-artifact@v4
