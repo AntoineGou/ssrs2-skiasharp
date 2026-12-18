@@ -61,17 +61,30 @@ $vcArch = if ($Arch -eq 'x64') { 'x64' } elseif ($Arch -eq 'x86') { 'x64_x86' } 
 $rsp = Join-Path $work 'cl.rsp'
 Set-Content -Path $rsp -Value @(
   '/nologo', '/O2', '/bigobj', '/std:c++17', '/EHs-c-', '/GR-', '/MT', '/DNDEBUG', "/I`"$src\src`"", '/LD',
-  "`"$src\src\harfbuzz.cc`"", "`"$work\subset-only.cc`"", "/Fe:`"$Out\libHarfBuzzSharp.dll`"", "/Fo:`"$work\\`"",
-  '/link', '/NOLOGO', "/DEF:`"$def`"")
+  "`"$src\src\harfbuzz.cc`"", "`"$work\subset-only.cc`"", "/Fe:`"$Out\libHarfBuzzSharp.dll`"", "/Fo:`"$work\\`"")
+# (the linker's options on cl's command line after the response file: with an argument a line, cl handed nothing after
+# a /link line to the linker, "ignoring unknown option '/NOLOGO'", and the library was linked without the .def, exporting
+# nothing; then its exports listed by dumpbin, in the same environment)
+$dll = Join-Path $Out 'libHarfBuzzSharp.dll'
+$listed = Join-Path $work 'exports.out'
 $bat = Join-Path $work 'build.cmd'
 Set-Content -Path $bat -Encoding ascii -Value @(
   '@echo off',
   "call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" $vcArch || exit /b 1",
-  "cl @`"$rsp`" || exit /b 1")
-Step "compile for $Arch ($vcArch): cl @$rsp"
+  "cl @`"$rsp`" /link /NOLOGO /DEF:`"$def`" || exit /b 1",
+  "dumpbin /nologo /exports `"$dll`" > `"$listed`" || exit /b 1")
+Step "compile for $Arch ($vcArch): cl @$rsp /link /NOLOGO /DEF:$def"
 Get-Content $rsp | ForEach-Object { Write-Host "   $_" }
 & cmd.exe /d /c $bat
 if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
+
+Step 'check the exports against exports.txt'
+$wanted = Get-Content (Join-Path $PSScriptRoot 'exports.txt') | Where-Object { $_ } | Sort-Object -Unique
+$made = Get-Content $listed | ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(\S+)') { $Matches[1] } } | Sort-Object -Unique
+Write-Host "   $($made.Count) exported, $($wanted.Count) in exports.txt"
+$missing = $wanted | Where-Object { $made -notcontains $_ }
+$extra = $made | Where-Object { $wanted -notcontains $_ }
+if ($missing -or $extra) { throw "exports differ: $(@($missing).Count) missing ($(@($missing)[0..4] -join ', ')), $(@($extra).Count) more ($(@($extra)[0..4] -join ', '))" }
 
 Remove-Item -ErrorAction SilentlyContinue (Join-Path $Out 'libHarfBuzzSharp.exp'), (Join-Path $Out 'libHarfBuzzSharp.lib')
 Copy-Item (Join-Path $src 'COPYING') (Join-Path $Out 'HarfBuzz-COPYING.txt')
